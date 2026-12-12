@@ -123,63 +123,6 @@ async function main(): Promise<void> {
   await assert.rejects(() => svc.readDoc('../secret.txt'))
   ok('경로 가드: 프로젝트 밖(`..`) 접근 차단')
 
-  // 8) AI 컨텍스트 빌더 — 현재 장면 + 등장 캐릭터 자동 감지 + 시놉시스 체인(§7.2)
-  await svc.saveDoc({
-    path: 'characters/김철수.md',
-    frontmatter: { type: 'character', title: '김철수' },
-    body: '전직 형사. 비를 싫어한다.'
-  })
-  await svc.saveDoc({
-    path: seedPath,
-    frontmatter: { type: 'chapter', title: '폭우', synopsis: '철수가 빗속에서 재회한다', order: 1 },
-    body: '비가 쏟아졌다. 김철수는 우산을 폈다.'
-  })
-  const ctx = await svc.buildAiContext(seedPath, '비가 쏟아졌다. 김철수는 우산을 폈다.')
-  assert(ctx.chips.some((c) => c.kind === 'scene'), '현재 장면 칩 없음')
-  assert(ctx.chips.some((c) => c.kind === 'character' && c.label === '김철수'), '등장 캐릭터 감지 실패')
-  assert(ctx.chips.some((c) => c.kind === 'synopsis'), '시놉시스 체인 없음')
-  assert(ctx.text.includes('전직 형사'), '캐릭터 시트 내용 미포함')
-  assert(ctx.estTokens > 0, '토큰 추정 0')
-  ok('buildAiContext: 현재 장면 + 캐릭터 자동감지 + 시놉시스 체인')
-
-  // 9) 본문에 이름이 없으면 그 캐릭터는 포함 안 함
-  const ctx2 = await svc.buildAiContext(seedPath, '아무도 없는 텅 빈 방.')
-  assert(!ctx2.chips.some((c) => c.kind === 'character'), '미등장 캐릭터가 잘못 포함됨')
-  ok('buildAiContext: 미등장 캐릭터는 제외')
-
-  // 9b) 별칭(aliases) 감지 — 본문에 실명은 없고 별칭만 있어도 캐릭터 시트 포함(§7.2)
-  await svc.saveDoc({
-    path: 'characters/김철수.md',
-    frontmatter: { type: 'character', title: '김철수', aliases: ['형사', '철수'] },
-    body: '전직 형사. 비를 싫어한다.'
-  })
-  const ctxA = await svc.buildAiContext(seedPath, '그 형사가 조용히 문을 열었다.')
-  assert(
-    ctxA.chips.some((c) => c.kind === 'character' && c.label === '김철수'),
-    '별칭(형사)으로 캐릭터 감지 실패'
-  )
-  assert(ctxA.text.includes('별칭: 형사'), '별칭 표기 미포함')
-  // 별칭도 실명도 없으면 여전히 제외
-  const ctxB = await svc.buildAiContext(seedPath, '낯선 사람이 서 있었다.')
-  assert(!ctxB.chips.some((c) => c.kind === 'character'), '별칭 없는데도 잘못 포함')
-  ok('buildAiContext: 별칭으로 캐릭터 자동 감지')
-
-  // 9c) 시놉시스 없는 챕터도 전체 흐름에 포함(스켈레톤) — "(줄거리 미작성)"으로 표기
-  await svc.createDoc('manuscript', 'chapter', '02-둘째-장')
-  await svc.saveDoc({
-    path: 'manuscript/02-둘째-장.md',
-    frontmatter: { type: 'chapter', title: '둘째 장', order: 2 }, // 시놉시스 없음
-    body: '아직 쓰지 않은 장.'
-  })
-  const ctxC = await svc.buildAiContext(seedPath, '비가 쏟아졌다. 김철수는 우산을 폈다.')
-  assert(ctxC.text.includes('둘째 장'), '시놉시스 없는 챕터가 흐름에서 누락')
-  assert(ctxC.text.includes('(줄거리 미작성)'), '줄거리 미작성 표기 없음')
-  assert(
-    ctxC.chips.some((c) => c.kind === 'synopsis' && /줄거리 1/.test(c.label)),
-    `흐름 칩이 줄거리 개수 미표기: ${JSON.stringify(ctxC.chips.filter((c) => c.kind === 'synopsis'))}`
-  )
-  ok('buildAiContext: 시놉시스 없는 챕터도 흐름에 포함 + 줄거리 수 표기')
-
   // 10) 이름 변경 — 파일명 + 프론트매터 title
   const treeR = await svc.renameEntry('characters/김철수.md', '이영희')
   const charsR = treeR.find((n) => n.path === 'characters')
@@ -222,62 +165,60 @@ async function main(): Promise<void> {
   assert(backup.includes('![[assets/images/face.png]]'), '스냅샷에 원본 미보존')
   ok('convertLegacyEmbeds: ![[..]] → 표준 마크다운 + 원본 스냅샷 백업')
 
-  // 14) 첨부 조사·해석 — 이미지(§7.5)
-  await fs.mkdir(join(root, 'assets', 'images'), { recursive: true })
-  await fs.writeFile(join(root, 'assets', 'images', 'att.png'), PNG_1x1)
-  const imgInfo = await svc.attachmentInfo('assets/images/att.png')
-  assert.equal(imgInfo.kind, 'image')
-  assert.equal(imgInfo.ok, true)
-  assert.equal(imgInfo.mediaType, 'image/png')
-  const imgRes = await svc.resolveAttachment('assets/images/att.png')
-  assert.equal(imgRes.mediaType, 'image/png')
-  assert.equal(imgRes.dataBase64, PNG_1x1.toString('base64'), '이미지 base64 불일치')
-  ok('attachment: 이미지 조사(mediaType) + base64 해석')
+  await fs.writeFile(join(root, 'assets', 'refs', 'doc.pdf'), '%PDF-1.4\n%%EOF\n')
+  const refsDir = await svc.referenceFolder()
+  assert.equal(refsDir, join(root, 'assets', 'refs'))
+  const booksDir = join(refsDir, '미술 도서')
+  await fs.mkdir(booksDir)
+  const bookName = '개정판｜미술관 산책.EPUB'
+  const bookPath = join(booksDir, bookName)
+  const bookRel = `assets/refs/미술 도서/${bookName}`
+  await fs.writeFile(bookPath, 'epub fixture')
+  const book = (await svc.listAssets()).find((asset) => asset.path === bookRel)
+  assert.deepEqual(book, { name: bookName, path: bookRel, kind: 'other' })
+  assert.equal(await svc.resolveAssetDocument(bookRel), await fs.realpath(bookPath))
+  assert.equal(
+    await svc.resolveAssetDocument('assets/refs/doc.pdf'),
+    await fs.realpath(join(refsDir, 'doc.pdf'))
+  )
+  assert.deepEqual((await svc.ingest([bookPath])).imported, [`assets/refs/${bookName}`])
+  await assert.rejects(() => svc.resolveAssetDocument(seedPath))
+  await assert.rejects(() => svc.resolveAssetDocument('assets/refs/없는.epub'))
+  await assert.rejects(() => svc.resolveAssetDocument('assets/refs/../refs/../../icefiction.json'))
+  ok('reference library: EPUB 반입·하위 폴더 목록·PDF/EPUB 열기 경로')
 
-  // 15) 첨부 — 텍스트(.txt)
-  await fs.mkdir(join(root, 'assets', 'refs'), { recursive: true })
-  await fs.writeFile(join(root, 'assets', 'refs', 'note.txt'), '연구 노트 핵심 내용')
-  const txtInfo = await svc.attachmentInfo('assets/refs/note.txt')
-  assert.equal(txtInfo.kind, 'text')
-  assert.equal(txtInfo.ok, true)
-  assert(txtInfo.chars! > 0)
-  const txtRes = await svc.resolveAttachment('assets/refs/note.txt')
-  assert.equal(txtRes.text, '연구 노트 핵심 내용')
-  // 텍스트 문서도 자료 갤러리(listAssets)에 '문서'로 노출돼 픽커에서 첨부 가능해야 한다.
-  const assetList = await svc.listAssets()
-  const txtAsset = assetList.find((a) => a.path === 'assets/refs/note.txt')
-  assert(txtAsset && txtAsset.kind === 'other', '텍스트 문서가 자료 목록에 없음(첨부 불가)')
-  ok('attachment: 텍스트(.txt) 조사·해석 + 자료 갤러리 노출')
+  await svc.createFolder('notes', '조사')
+  await fs.copyFile(bookPath, join(root, 'notes', '조사', '현장.epub'))
+  const notePath = 'notes/조사/작품.md'
+  await svc.saveDoc({
+    path: notePath,
+    frontmatter: { type: 'note', title: '작품', images: ['assets/images/face.png'] },
+    body: [
+      '![사진](../../assets/images/face.png "전시 사진")',
+      '[현장 파일](<현장.epub>)',
+      '[미술관][museum]',
+      '<https://example.org/collection>',
+      'office@example.org',
+      '![[assets/images/old.jpg|예전 사진]]',
+      '`[무시](https://example.org/inline)`',
+      '```',
+      'https://example.org/code',
+      '```',
+      '[museum]: https://example.org/museum'
+    ].join('\n\n')
+  })
+  const refs = (await svc.listBookReferences()).filter((ref) => ref.source === notePath)
+  assert.equal(refs.filter((ref) => ref.localPath === 'assets/images/face.png').length, 1)
+  assert(refs.some((ref) => ref.localPath === 'notes/조사/현장.epub' && ref.kind === 'file'))
+  assert(refs.some((ref) => ref.localPath === 'assets/images/old.jpg' && ref.label === '예전 사진'))
+  assert(refs.some((ref) => ref.target === 'https://example.org/museum' && ref.label === '미술관'))
+  assert(refs.some((ref) => ref.target === 'https://example.org/collection'))
+  assert(!refs.some((ref) => /\/(?:inline|code)$/.test(ref.target)))
+  assert(!refs.some((ref) => ref.target.includes('@')))
+  assert((await svc.listAssets()).some((asset) => asset.path === 'notes/조사/현장.epub'))
+  assert(!(await svc.listAssets()).some((asset) => asset.path === notePath))
+  ok('reference library: 기획에서 이미지·웹 링크·EPUB 수집, 코드 예제와 중복 제외')
 
-  // 16) 첨부 — 실제 PDF 텍스트 추출(unpdf)
-  await fs.writeFile(join(root, 'assets', 'refs', 'doc.pdf'), minimalPdf('ATTACH_PDF_OK'))
-  const pdfInfo = await svc.attachmentInfo('assets/refs/doc.pdf')
-  assert.equal(pdfInfo.kind, 'text')
-  assert.equal(pdfInfo.ok, true, `PDF 텍스트 추출 실패: ${pdfInfo.note}`)
-  const pdfRes = await svc.resolveAttachment('assets/refs/doc.pdf')
-  assert(pdfRes.text?.includes('ATTACH_PDF_OK'), `PDF 추출 텍스트에 마커 없음: ${pdfRes.text}`)
-  ok('attachment: 실제 PDF 텍스트 추출(unpdf)')
-
-  // 17) 첨부 — 손상/스캔본 PDF는 ok=false로 안내(폴백)
-  await fs.writeFile(join(root, 'assets', 'refs', 'scan.pdf'), Buffer.from('not a real pdf'))
-  const badInfo = await svc.attachmentInfo('assets/refs/scan.pdf')
-  assert.equal(badInfo.ok, false)
-  assert(/스캔본|찾지 못함/.test(badInfo.note), `폴백 안내 부적절: ${badInfo.note}`)
-  ok('attachment: 손상/스캔본 PDF → ok=false 안내(폴백)')
-
-  // 18) 자료 폴더 자동 읽기 — AI가 스스로 훑어 문서 내용을 맥락에 포함(§7.5).
-  //     (지금 assets/에는 note.txt·doc.pdf·scan.pdf·이미지가 있음)
-  const ctxAssets = await svc.buildAiContext(seedPath, '비 온다.', true)
-  assert(ctxAssets.text.includes('자료 내용'), '자료 내용 섹션 없음')
-  assert(ctxAssets.text.includes('프로젝트 전체 목차'), '전체 목차 섹션 없음')
-  assert(ctxAssets.text.includes('연구 노트 핵심 내용'), 'txt 문서 자동 읽기 실패')
-  assert(ctxAssets.text.includes('ATTACH_PDF_OK'), 'PDF 문서 자동 읽기 실패')
-  assert(ctxAssets.chips.some((c) => c.kind === 'asset'), '자료 칩 없음')
-  // 끄면 자료 폴더 내용이 빠진다.
-  const ctxNoAssets = await svc.buildAiContext(seedPath, '비 온다.', false)
-  assert(!ctxNoAssets.text.includes('연구 노트 핵심 내용'), '자료 끔인데도 내용 포함됨')
-  assert(!ctxNoAssets.chips.some((c) => c.kind === 'asset'), '자료 끔인데도 자료 칩 있음')
-  ok('buildAiContext: 자료 폴더 자동 읽기(문서 내용 포함) + 토글로 제외')
 
   // 19) ★문서 표지(챕터 표지 §7.6) — 저장 위치·프론트매터 왕복·트리 노출·제거
   {

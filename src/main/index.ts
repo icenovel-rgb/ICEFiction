@@ -64,6 +64,13 @@ function createWindow(): void {
     }
   })
 
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    if (input.key === 'F5' || ((input.control || input.meta) && !input.shift && !input.alt && input.key.toLowerCase() === 'r')) {
+      event.preventDefault()
+      if (!input.isAutoRepeat) win.webContents.send('app:refresh')
+    }
+  })
   win.on('ready-to-show', () => win.show())
 
   if (isDev) {

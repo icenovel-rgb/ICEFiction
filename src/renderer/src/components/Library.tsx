@@ -1,6 +1,6 @@
 /**
  * 책장(서재) — 홈 화면(ICEWriter 방식). 서재 경로 하나 안에 쌓인 책들을 카드로 보여주고,
- * "새 소설"은 서재 안에 폴더를 자동 생성한다. 파일 탐색기로 폴더를 고르는 일은 없다.
+ * "새 책"은 서재 안에 폴더를 자동 생성한다. 파일 탐색기로 폴더를 고르는 일은 없다.
  *
  * 표지: 카드에 표지 이미지(ice-cover://)를 표시하고 지정/변경/제거할 수 있다.
  * 정렬·검색: 제목 검색 + 정렬(수동 드래그·제목·최근·오래된). 수동 정렬 모드에선 카드를 끌어 순서를 바꾼다.
@@ -9,7 +9,6 @@ import { useMemo, useState } from 'react'
 import type { BookSummary } from '../../../shared/types'
 import { useStore } from '../state/store'
 import { openConfirm, openPrompt } from '../ui/dialogs'
-import { useImageStudio } from '../ui/imageStudio'
 import iconUrl from '../assets/icon.png'
 
 type SortMode = 'manual' | 'title' | 'recent' | 'oldest'
@@ -55,7 +54,6 @@ function BookCard({
   const deleteBook = useStore((s) => s.deleteBook)
   const setBookCover = useStore((s) => s.setBookCover)
   const removeBookCover = useStore((s) => s.removeBookCover)
-  const openStudio = useImageStudio((s) => s.open)
 
   async function onRename(e: React.MouseEvent): Promise<void> {
     e.stopPropagation()
@@ -125,15 +123,6 @@ function BookCard({
         </div>
       </div>
       <div className="book-tools" onClick={(e) => e.stopPropagation()}>
-        <button
-          onClick={(e) => {
-            e.stopPropagation()
-            openStudio({ kind: 'cover', bookId: book.id })
-          }}
-          title="AI로 표지 만들기 (그림은 AI, 제목은 앱이 얹습니다)"
-        >
-          🎨
-        </button>
         <button onClick={onSetCover} title={book.cover ? '표지 변경' : '표지 지정(파일)'}>
           🖼
         </button>
@@ -168,9 +157,9 @@ export function Library(): React.ReactElement {
 
   async function onNew(): Promise<void> {
     const title = await openPrompt({
-      title: '새 소설 만들기',
+      title: '새 책 만들기',
       defaultValue: '무제',
-      placeholder: '소설 제목',
+      placeholder: '책 제목',
       confirmLabel: '만들기'
     })
     if (!title) return
@@ -235,7 +224,7 @@ export function Library(): React.ReactElement {
 
       <div className="lib-toolbar">
         <button className="lib-new" onClick={() => void onNew()} disabled={creating}>
-          + 새 소설
+          + 새 책
         </button>
         <input
           className="lib-search"
@@ -268,7 +257,7 @@ export function Library(): React.ReactElement {
           <div className="lib-empty">
             아직 책이 없습니다.
             <br />
-            <span>“+ 새 소설”로 첫 이야기를 시작하세요.</span>
+            <span>“+ 새 책”로 첫 이야기를 시작하세요.</span>
           </div>
         ) : shown.length === 0 ? (
           <div className="lib-empty">

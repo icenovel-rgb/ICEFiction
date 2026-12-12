@@ -39,7 +39,7 @@ function applyAlign(align: BlockAlign | null): void {
 /** 문단 첫 줄 모양 — 들여쓰기와 내어쓰기는 같은 축이라 셋 중 하나만 고른다(§8.1). */
 const FIRSTLINE_OPTIONS: { value: FirstLineMode; label: string; glyph: string; hint: string }[] = [
   { value: 'none', label: '없음', glyph: '▤', hint: '첫 줄도 나머지 줄과 나란히' },
-  { value: 'indent', label: '들여쓰기', glyph: '↦', hint: '첫 줄만 안으로 — 소설 조판의 기본' },
+  { value: 'indent', label: '들여쓰기', glyph: '↦', hint: '첫 줄만 안으로 — 책 조판의 기본' },
   { value: 'hang', label: '내어쓰기', glyph: '↤', hint: '첫 줄만 밖으로, 나머지 줄이 안으로' }
 ]
 
@@ -116,8 +116,8 @@ function QuoteStyleField(): React.ReactElement {
       <span className="insp-hint">
         모양이 섞여 보이는 건 글꼴 탓이 아니라 <b>글자가 다르기 때문</b>입니다 — 자판의{' '}
         <code>&quot;</code>(U+0022)와 출판용 <code>“ ”</code>(U+201C·U+201D)는 서로 다른 글자입니다.
-        손으로 친 대사와 AI가 쓴 대사가 섞이면 한 원고에 둘이 함께 남습니다. 모양을 고르면 앞으로
-        치는 따옴표와 AI가 넣는 글이 그 모양으로 맞춰지고, 이미 쓴 글은 위 단추로 한 번에 바꿉니다.
+        문서를 붙여 넣으면 두 종류의 따옴표가 한 원고에 섞일 수 있습니다. 앞으로 입력할 따옴표 모양을
+        고를 수 있고, 이미 쓴 글은 위 단추로 한 번에 바꿉니다.
         낫표(<code>「」</code>)는 건드리지 않습니다.
       </span>
     </div>

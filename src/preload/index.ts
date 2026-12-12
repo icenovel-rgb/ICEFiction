@@ -6,19 +6,11 @@
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type {
-  AIConfig,
-  AIDelta,
-  AIDone,
-  AIErrorEvent,
   AssetItem,
-  ChatMessage,
+  AssetImportKind,
+  BookReference,
   DocContent,
   DocType,
-  ImageEngineInfo,
-  ImageErrorEvent,
-  ImageGenRequest,
-  ImageGenResult,
-  ImageProgress,
   IngestResult,
   LibraryInfo,
   ProjectSummary,
@@ -50,12 +42,6 @@ const api = {
     ipcRenderer.invoke('library:setCoverData', id, base64Png),
   removeBookCover: (id: string): Promise<LibraryInfo> =>
     ipcRenderer.invoke('library:removeCover', id),
-  getBookMeta: (
-    id: string
-  ): Promise<{ title: string; imageStyle?: string; coverArtUrl?: string }> =>
-    ipcRenderer.invoke('library:bookMeta', id),
-  setBookImageStyle: (id: string, style: string): Promise<void> =>
-    ipcRenderer.invoke('library:setImageStyle', id, style),
   reorderBooks: (orderedIds: string[]): Promise<LibraryInfo> =>
     ipcRenderer.invoke('library:reorder', orderedIds),
   revealLibrary: (): Promise<void> => ipcRenderer.invoke('library:reveal'),
@@ -79,9 +65,14 @@ const api = {
   openProjectFolder: (): Promise<void> => ipcRenderer.invoke('os:openProjectFolder'),
   ingestFiles: (absPaths: string[], targetDir?: string): Promise<IngestResult> =>
     ipcRenderer.invoke('assets:ingest', absPaths, targetDir),
-  importAssets: (): Promise<string[]> => ipcRenderer.invoke('assets:import'),
+  importAssets: (kind?: AssetImportKind): Promise<string[]> => ipcRenderer.invoke('assets:import', kind),
   listAssets: (): Promise<AssetItem[]> => ipcRenderer.invoke('assets:list'),
+  listBookReferences: (): Promise<BookReference[]> => ipcRenderer.invoke('assets:references'),
+  openReferenceLink: (url: string): Promise<void> => ipcRenderer.invoke('assets:openLink', url),
   trashAsset: (relPath: string): Promise<void> => ipcRenderer.invoke('assets:trash', relPath),
+  openAssetDocument: (relPath: string): Promise<void> =>
+    ipcRenderer.invoke('assets:openDocument', relPath),
+  openReferenceFolder: (): Promise<void> => ipcRenderer.invoke('assets:openReferenceFolder'),
   openPdf: (relPath: string): Promise<void> => ipcRenderer.invoke('pdf:open', relPath),
   convertLegacyEmbeds: (): Promise<{ files: number; embeds: number }> =>
     ipcRenderer.invoke('md:convertEmbeds'),
@@ -120,43 +111,7 @@ const api = {
     webFrame.setZoomFactor(1)
     return 1
   },
-
-  // ── AI ──
-  buildAiContext: (
-    currentPath: string | null,
-    currentBody: string,
-    includeAssets?: boolean,
-    includeStyle?: boolean
-  ): Promise<import('../shared/types').AIContext> =>
-    ipcRenderer.invoke('ai:buildContext', currentPath, currentBody, includeAssets, includeStyle),
-  aiAttachmentInfo: (relPath: string): Promise<import('../shared/types').AIAttachmentInfo> =>
-    ipcRenderer.invoke('ai:attachmentInfo', relPath),
-  readAiFiles: (paths: string[]): Promise<import('../shared/types').AIAttachment[]> =>
-    ipcRenderer.invoke('ai:readFiles', paths),
-  listAiModels: (
-    draft: Pick<AIConfig, 'kind' | 'baseUrl' | 'cliCommand'>,
-    apiKey?: string
-  ): Promise<string[]> => ipcRenderer.invoke('ai:listModels', draft, apiKey),
-  getAiConfig: (): Promise<AIConfig> => ipcRenderer.invoke('ai:getConfig'),
-  setAiConfig: (cfg: AIConfig, apiKey?: string): Promise<AIConfig> =>
-    ipcRenderer.invoke('ai:setConfig', cfg, apiKey),
-  checkAi: (): Promise<import('../shared/types').AIConnStatus> => ipcRenderer.invoke('ai:check'),
-  aiGenerate: (requestId: string, messages: ChatMessage[]): Promise<void> =>
-    ipcRenderer.invoke('ai:generate', requestId, messages),
-  aiCancel: (requestId: string): void => ipcRenderer.send('ai:cancel', requestId),
-  onAiDelta: (cb: (d: AIDelta) => void): (() => void) => subscribe('ai:delta', cb),
-  onAiDone: (cb: (d: AIDone) => void): (() => void) => subscribe('ai:done', cb),
-  onAiError: (cb: (d: AIErrorEvent) => void): (() => void) => subscribe('ai:error', cb),
-
-  // ── 이미지 생성(§7.6) ──
-  imageEngines: (): Promise<ImageEngineInfo[]> => ipcRenderer.invoke('image:engines'),
-  generateImage: (req: ImageGenRequest): Promise<void> =>
-    ipcRenderer.invoke('image:generate', req),
-  cancelImage: (requestId: string): void => ipcRenderer.send('image:cancel', requestId),
-  onImageProgress: (cb: (d: ImageProgress) => void): (() => void) =>
-    subscribe('image:progress', cb),
-  onImageDone: (cb: (d: ImageGenResult) => void): (() => void) => subscribe('image:done', cb),
-  onImageError: (cb: (d: ImageErrorEvent) => void): (() => void) => subscribe('image:error', cb)
+  onRefresh: (cb: () => void): (() => void) => subscribe('app:refresh', cb)
 }
 
 contextBridge.exposeInMainWorld('api', api)

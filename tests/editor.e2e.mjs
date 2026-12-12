@@ -159,36 +159,24 @@ async function main() {
     await fs.mkdir(join(bookDir, 'assets', 'refs'), { recursive: true })
     await fs.writeFile(join(bookDir, 'assets', 'refs', 'ref.pdf'), Buffer.from('%PDF-1.4\n%%EOF\n'))
     await page.click('.assets-tools button[title="새로고침"]')
-    await page.waitForSelector('.asset-tile[title="ref.pdf"]', { timeout: 5000 })
+    await page.waitForSelector('.asset-document-open[title="ref.pdf"]', { timeout: 5000 })
     const [pdfWin] = await Promise.all([
       app.waitForEvent('window'),
-      page.click('.asset-tile[title="ref.pdf"]')
+      page.click('.asset-document-open[title="ref.pdf"]')
     ])
     const pdfUrl = pdfWin.url()
     assert(pdfUrl.toLowerCase().includes('.pdf'), `PDF 뷰어 창 URL 이상: ${pdfUrl}`)
     await pdfWin.close()
     console.log('  ✓ PDF 열기: 별도 뷰어 창(file://….pdf) 표시')
 
-    // 캐릭터 생성 → 선택 → 이미지 첨부
-    await page.click('.binder-add[title="캐릭터 추가"]')
-    await page.waitForSelector('.dialog-input', { timeout: 5000 })
-    await page.fill('.dialog-input', '김철수')
-    await page.click('.dialog-confirm')
+    // An existing character sheet joins the planning tab and keeps its media.
+    const characterPath = join(bookDir, 'characters', '김철수.md')
+    await fs.writeFile(characterPath, ['---', 'type: character', 'title: 김철수', 'images:', '  - assets/images/face.png', '---', ''].join('\n'))
+    await page.keyboard.press('F5')
+    await page.click('.binder-tabs button:has-text("기획")')
     await page.click('.binder-file:has-text("김철수")')
-    await page.click('.rightpanel-tabs button:has-text("인스펙터")')
-    await page.click('.insp-add-image')
-    await page.waitForSelector('.picker-tile', { timeout: 5000 })
-    await page.click('.picker-tile')
-    await page.waitForSelector('.insp-thumb img', { timeout: 4000 })
-    console.log('  ✓ 캐릭터에 이미지 첨부 → 인스펙터 썸네일 표시')
-
-    await page.waitForTimeout(2800)
-    const charMd = await fs.readFile(join(bookDir, 'characters', '김철수.md'), 'utf8')
-    assert(
-      charMd.includes('images:') && charMd.includes('face.png'),
-      `캐릭터 프론트매터에 images 미저장:\n${charMd}`
-    )
-    console.log('  ✓ 캐릭터 이미지가 프론트매터(images)에 저장')
+    await page.waitForSelector('.cm-content[contenteditable="true"]', { timeout: 8000 })
+    await page.click('.binder-tabs button:has-text("원고")')
 
     // 마크다운 라이브 프리뷰 — 제목 기호 숨김 + 이미지 인라인 렌더/로드
     await page.click('.binder-file:has-text("첫 장")')
@@ -414,7 +402,9 @@ async function main() {
     console.log('  ✓ 자료 반입 오버레이: 파일 드래그 시 표시 → 드롭 후 사라짐(눌어붙음 없음)')
 
     // ── 섹션 갤러리 — '캐릭터'를 누르면 인물이 카드로 죽 펼쳐지고, 카드를 누르면 그 문서가 열린다 ──
-    await page.click('.binder-section-label:has-text("캐릭터")')
+    await page.click('.binder-tabs button:has-text("기획")')
+    await page.click('.binder-section-label:has-text("기획")')
+    await page.click('.gal-folder:has-text("캐릭터")')
     await page.waitForSelector('.gallery', { timeout: 5000 })
     const charCard = page.locator('.gal-card', { hasText: '김철수' })
     await charCard.waitFor({ timeout: 5000 })
@@ -845,11 +835,11 @@ async function main() {
      * ── 섹션 갤러리 보기 전환(§6.2) — 세계관은 리스트형이 기본, 눌러서 표지형으로 ──
      * 세계관·노트는 대부분 그림이 없어 표지형이면 빈 카드만 늘어선다(사용자 지적).
      */
-    await page.click('.binder-add[title="세계관 추가"]')
-    await page.waitForSelector('.dialog-input', { timeout: 5000 })
-    await page.fill('.dialog-input', '북방 왕국')
-    await page.click('.dialog-confirm')
-    await page.click('.binder-section-label:has-text("세계관")')
+    await fs.writeFile(join(bookDir, 'world', 'test-world.md'), ['---', 'type: world', 'title: 도시', '---', '설정'].join('\n'))
+    await page.keyboard.press('F5')
+    await page.click('.binder-tabs button:has-text("기획")')
+    await page.click('.binder-section-label:has-text("기획")')
+    await page.click('.gal-folder:has-text("세계관")')
     await page.waitForSelector('.gallery', { timeout: 5000 })
     await page.waitForSelector('.gal-row', { timeout: 3000 })
     const listDefault = await page.evaluate(() => ({
@@ -864,12 +854,16 @@ async function main() {
     console.log('  ✓ 갤러리: ▦ 를 누르면 표지형으로 전환')
 
     // 캐릭터는 얼굴이 표지가 되므로 표지형이 기본이어야 한다(섹션마다 기본이 다르다)
-    await page.click('.binder-section-label:has-text("캐릭터")')
+    await page.click('.binder-tabs button:has-text("기획")')
+    await page.click('.binder-section-label:has-text("기획")')
+    await page.click('.gal-folder:has-text("캐릭터")')
     await page.locator('.gal-card', { hasText: '김철수' }).waitFor({ timeout: 3000 })
     console.log('  ✓ 갤러리: 캐릭터는 표지형이 기본(섹션별 기본값)')
 
     // 다시 세계관 → 방금 고른 표지형이 그 섹션의 선택으로 기억돼 있다
-    await page.click('.binder-section-label:has-text("세계관")')
+    await page.click('.binder-tabs button:has-text("기획")')
+    await page.click('.binder-section-label:has-text("기획")')
+    await page.click('.gal-folder:has-text("세계관")')
     await page.locator('.gal-card', { hasText: '북방 왕국' }).waitFor({ timeout: 3000 })
     console.log('  ✓ 갤러리: 고른 보기가 섹션별로 기억됨(세계관=표지형)')
 
@@ -879,6 +873,7 @@ async function main() {
     console.log('  ✓ 갤러리: 기본 표지가 문서 타입별 색(t-world)')
 
     // ── 좌우 패널 너비가 같아야 한다(사용자 요청 — 오른쪽 기준) ──
+    await page.click('.binder-tabs button:has-text("원고")')
     await page.click('.binder-section-label:has-text("원고")')
     const panelW = await page.evaluate(() => ({
       binder: Math.round(document.querySelector('.binder').getBoundingClientRect().width),
@@ -1033,27 +1028,19 @@ async function main() {
     console.log('  ✓ 따옴표 모양: 섞인 원고를 단추 한 번으로 통일')
     await page.click('.vs-quotestyle .vs-align button:has-text("건드리지")') // 기본값 원복
 
-    // ── AI 대화는 긁어서 복사할 수 있어야 한다(body의 user-select:none 예외) ──
-    await page.click('.rightpanel-tabs button:has-text("AI")')
-    await page.waitForSelector('.ai-messages', { timeout: 3000 })
-    const aiSelect = await page.evaluate(
-      () => getComputedStyle(document.querySelector('.ai-messages')).userSelect
-    )
-    assert.equal(aiSelect, 'text', `AI 대화가 드래그로 안 긁힘(user-select: ${aiSelect})`)
-    console.log('  ✓ AI 대화: 드래그 선택 가능(user-select: text)')
-
     /**
      * ── 자료(AI로 만든 그림) 삭제(§6.10, 사용자 요청) ──
      * 지우는 게 아니라 `trash/`로 **옮긴다** — 어느 챕터에 박혀 있었다면 되돌릴 수 있어야 한다.
      */
     await page.click('.rightpanel-tabs button:has-text("자료")')
     await page.click('.assets-tools button[title="새로고침"]')
-    await page.waitForSelector('.asset-cell', { timeout: 5000 })
-    const beforeCount = await page.locator('.asset-cell').count()
+    await page.waitForSelector('.asset-cell:has(.asset-tile)', { timeout: 5000 })
+    const mediaCells = page.locator('.asset-cell:has(.asset-tile)')
+    const beforeCount = await mediaCells.count()
     // 어떤 파일이 첫 칸인지는 정렬에 달렸다 — 지울 그 파일의 이름을 미리 읽어 두고 대조한다.
-    const victim = await page.getAttribute('.asset-cell:first-child .asset-tile', 'title')
-    await page.locator('.asset-cell').first().hover()
-    await page.click('.asset-cell:first-child .asset-trash')
+    const victim = await mediaCells.first().locator('.asset-tile').getAttribute('title')
+    await mediaCells.first().hover()
+    await mediaCells.first().locator('.asset-trash').click()
     await page.waitForSelector('.dialog-message', { timeout: 4000 })
     const trashMsg = (await page.textContent('.dialog-message')) ?? ''
     assert(
@@ -1062,7 +1049,7 @@ async function main() {
     )
     await page.click('.dialog-confirm')
     await page.waitForFunction(
-      (n) => document.querySelectorAll('.asset-cell').length === n - 1,
+      (n) => document.querySelectorAll('.asset-tile').length === n - 1,
       beforeCount,
       { timeout: 6000 }
     )

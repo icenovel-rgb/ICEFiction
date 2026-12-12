@@ -26,9 +26,10 @@ const DEBOUNCE_MS = 250
 interface Props {
   /** Ctrl+Shift+F를 누를 때마다 증가 — 이미 열려 있어도 입력창에 다시 포커스를 준다. */
   focusToken: number
+  onNavigate: () => void
 }
 
-export function SearchPanel({ focusToken }: Props): React.ReactElement {
+export function SearchPanel({ focusToken, onNavigate }: Props): React.ReactElement {
   const jumpTo = useStore((s) => s.jumpTo)
   const replaceAll = useStore((s) => s.replaceAll)
   const [query, setQuery] = useState('')
@@ -173,7 +174,7 @@ export function SearchPanel({ focusToken }: Props): React.ReactElement {
             <div key={f.path} className="search-file">
               <button
                 className="search-file-head"
-                onClick={() => void jumpTo(f.path, f.matches[0]?.from ?? 0, f.matches[0]?.to ?? 0)}
+                onClick={() => void jumpTo(f.path, f.matches[0]?.from ?? 0, f.matches[0]?.to ?? 0).then(onNavigate)}
                 title={f.path}
               >
                 <span className="search-file-section">{SECTION_LABEL[f.section] ?? f.section}</span>
@@ -187,7 +188,7 @@ export function SearchPanel({ focusToken }: Props): React.ReactElement {
                 <button
                   key={`${m.from}-${i}`}
                   className="search-match"
-                  onClick={() => void jumpTo(f.path, m.from, m.to)}
+                  onClick={() => void jumpTo(f.path, m.from, m.to).then(onNavigate)}
                 >
                   <span className="search-line">{m.line}</span>
                   <span className="search-preview">

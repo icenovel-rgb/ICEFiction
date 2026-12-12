@@ -4,22 +4,17 @@
  * 렌더러는 파일시스템에 직접 접근하지 않는다(contextIsolation). 모든 IO는 여기를 거친다 —
  * 보안 + Mac 이식성(BLUEPRINT §5). 서재/책장은 LibraryService, 열린 책은 ProjectService.
  */
-import { app, BrowserWindow, dialog, ipcMain, shell, type WebContents } from 'electron'
-import { promises as fsp } from 'node:fs'
-import { basename, join } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type {
-  AIConfig,
-  ChatMessage,
+  AssetImportKind,
   DocType,
-  ImageGenRequest,
   SaveDocRequest,
   SearchAllOptions
 } from '../shared/types'
-import { AIError } from './ai/errors'
-import { imageService } from './ai/image'
-import { aiService } from './services/ai'
-import { COVER_ART, libraryService } from './services/library'
+import { webReferenceUrl } from './lib/bookReferences'
+import { libraryService } from './services/library'
 import { projectService } from './services/project'
 import { updateService } from './services/update'
 
@@ -30,7 +25,7 @@ export function registerIpc(): void {
   ipcMain.handle('library:choose', async () => {
     const win = BrowserWindow.getFocusedWindow()
     const res = await dialog.showOpenDialog(win!, {
-      title: '서재로 사용할 폴더 선택 (모든 소설이 이 안에 보관됩니다)',
+      title: '서재로 사용할 폴더 선택 (모든 책이 이 안에 보관됩니다)',
       properties: ['openDirectory', 'createDirectory']
     })
     if (res.canceled || res.filePaths.length === 0) return null
@@ -67,12 +62,6 @@ export function registerIpc(): void {
 
   ipcMain.handle('library:removeCover', async (_e, id: string) =>
     libraryService.removeBookCover(id)
-  )
-
-  ipcMain.handle('library:bookMeta', async (_e, id: string) => libraryService.bookMeta(id))
-
-  ipcMain.handle('library:setImageStyle', async (_e, id: string, style: string) =>
-    libraryService.setBookImageStyle(id, style)
   )
 
   ipcMain.handle('library:reorder', async (_e, orderedIds: string[]) =>
@@ -143,21 +132,35 @@ export function registerIpc(): void {
   )
 
   ipcMain.handle('assets:list', async () => projectService.listAssets())
+  ipcMain.handle('assets:references', async () => projectService.listBookReferences())
+  ipcMain.handle('assets:openLink', async (_e, target: string) => {
+    const url = webReferenceUrl(target)
+    if (!url) throw new Error('웹 주소를 확인하세요.')
+    await shell.openExternal(url.href)
+  })
 
   ipcMain.handle('assets:trash', async (_e, relPath: string) => projectService.trashAsset(relPath))
 
+  ipcMain.handle('assets:openReferenceFolder', async () => {
+    const error = await shell.openPath(await projectService.referenceFolder())
+    if (error) throw new Error('참고 자료 폴더를 열 수 없습니다.')
+  })
+
+  ipcMain.handle('assets:openDocument', async (_e, relPath: string) => {
+    const abs = await projectService.resolveAssetDocument(relPath)
+    if (abs.toLowerCase().endsWith('.pdf')) {
+      await showPdf(abs)
+      return
+    }
+    const error = await shell.openPath(abs)
+    if (error) throw new Error('파일을 열 수 없습니다. 연결된 기본 앱을 확인하세요.')
+  })
+
   // PDF를 별도 창(Chromium 내장 PDF 뷰어)으로 연다 — 커스텀 스킴 <iframe>은 렌더 안 되므로 file:// 로.
   ipcMain.handle('pdf:open', async (_e, relPath: string) => {
-    const abs = projectService.resolve(relPath) // `..` 탈출은 resolve가 차단
-    const win = new BrowserWindow({
-      width: 940,
-      height: 1000,
-      title: basename(abs),
-      autoHideMenuBar: true,
-      backgroundColor: '#525659',
-      webPreferences: { plugins: true }
-    })
-    await win.loadURL(pathToFileURL(abs).toString())
+    const abs = await projectService.resolveAssetDocument(relPath)
+    if (!abs.toLowerCase().endsWith('.pdf')) throw new Error('PDF 파일을 선택하세요.')
+    await showPdf(abs)
   })
 
   ipcMain.handle('md:convertEmbeds', async () => projectService.convertLegacyEmbeds())
@@ -172,173 +175,42 @@ export function registerIpc(): void {
       projectService.replaceAll(query, replacement, opts)
   )
 
-  ipcMain.handle('assets:import', async () => {
+  ipcMain.handle('assets:import', async (_e, kind?: AssetImportKind) => {
     const win = BrowserWindow.getFocusedWindow()
+    const image = { name: '사진과 이미지', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'] }
+    const file = {
+      name: '참고 문서와 미디어',
+      extensions: ['pdf', 'epub', 'txt', 'md', 'markdown', 'csv', 'json', 'log', 'docx', 'hwpx', 'mp4', 'webm', 'mov', 'mkv', 'm4v', 'mp3', 'wav']
+    }
     const res = await dialog.showOpenDialog(win!, {
-      title: '이미지·자료 추가',
+      title: kind === 'image' ? '삽입할 사진 선택' : '자료 파일 추가',
       properties: ['openFile', 'multiSelections'],
-      filters: [
-        {
-          name: '이미지·동영상·문서',
-          extensions: [
-            'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp',
-            'mp4', 'webm', 'mov', 'mkv', 'm4v',
-            'pdf', 'txt', 'md', 'markdown', 'csv', 'json', 'log'
-          ]
-        },
-        { name: '모든 파일', extensions: ['*'] }
-      ]
+      filters: kind === 'image'
+        ? [image]
+        : kind === 'file'
+          ? [file]
+          : [{ name: '지원하는 파일', extensions: [...image.extensions, ...file.extensions] }, image, file]
     })
     if (res.canceled || res.filePaths.length === 0) return []
     const r = await projectService.ingest(res.filePaths)
     return r.imported
   })
 
-  // ── AI ──
-  ipcMain.handle(
-    'ai:buildContext',
-    async (
-      _e,
-      currentPath: string | null,
-      currentBody: string,
-      includeAssets?: boolean,
-      includeStyle?: boolean
-    ) => projectService.buildAiContext(currentPath, currentBody, includeAssets, includeStyle)
-  )
-  ipcMain.handle('ai:attachmentInfo', async (_e, relPath: string) =>
-    projectService.attachmentInfo(relPath)
-  )
-  // 열람 프로토콜(§7.5) — AI가 요청한 파일을 읽어 첨부로 돌려준다(경로 검증은 서비스가 한다).
-  ipcMain.handle('ai:readFiles', async (_e, paths: string[]) => projectService.readForAi(paths))
-  ipcMain.handle(
-    'ai:listModels',
-    async (_e, draft: Pick<AIConfig, 'kind' | 'baseUrl' | 'cliCommand'>, apiKey?: string) =>
-      aiService.listModels(draft, apiKey)
-  )
-  ipcMain.handle('ai:getConfig', async () => aiService.getConfig())
-  ipcMain.handle('ai:setConfig', async (_e, cfg: AIConfig, apiKey?: string) =>
-    aiService.setConfig(cfg, apiKey)
-  )
-  ipcMain.handle('ai:check', async () => aiService.check())
-  ipcMain.handle('ai:generate', async (e, requestId: string, messages: ChatMessage[]) => {
-    // 스트리밍은 이벤트로 흘리고, handle은 시작 즉시 반환.
-    void aiService.generate(requestId, messages, e.sender)
-  })
-  ipcMain.on('ai:cancel', (_e, requestId: string) => aiService.cancel(requestId))
-
-  // ── 이미지 생성(§7.6) ──
-  ipcMain.handle('image:engines', async () => imageService.engines())
-
-  ipcMain.handle('image:generate', async (e, req: ImageGenRequest) => {
-    // 스트리밍(진행 로그)은 이벤트로 흘리고 handle은 즉시 반환한다.
-    void runImageGeneration(req, e.sender)
-  })
-
-  ipcMain.on('image:cancel', (_e, requestId: string) => {
-    imageJobs.get(requestId)?.abort()
-    imageJobs.delete(requestId)
-  })
 }
 
-/** 진행 중인 이미지 생성 작업(취소용). */
-const imageJobs = new Map<string, AbortController>()
-
-/**
- * 이미지 생성 실행 — 대상(문서/표지)에 따라 저장 위치를 정하고, 끝나면 결과를 렌더러로 보낸다.
- *  · 문서: <프로젝트>/assets/images/<문서명>.png → 프론트매터 images에 붙일 수 있게 상대경로 반환
- *  · 표지: <책폴더>/cover-art.png (글자 없는 원본 아트) → 렌더러가 제목을 얹어 cover.png로 저장
- */
-async function runImageGeneration(req: ImageGenRequest, sender: WebContents): Promise<void> {
-  const ac = new AbortController()
-  imageJobs.set(req.requestId, ac)
-  const progress = (text: string): void => {
-    if (!sender.isDestroyed()) sender.send('image:progress', { requestId: req.requestId, text })
-  }
-
+async function showPdf(absPath: string): Promise<void> {
+  const win = new BrowserWindow({
+    width: 940,
+    height: 1000,
+    title: basename(absPath),
+    autoHideMenuBar: true,
+    backgroundColor: '#525659',
+    webPreferences: { plugins: true }
+  })
   try {
-    let destAbs: string
-    let relOrName: string
-    let url: string
-
-    if (req.target.kind === 'cover') {
-      const folder = await libraryService.bookFolder(req.target.bookId)
-      destAbs = join(folder, COVER_ART)
-      relOrName = COVER_ART
-      url = `ice-cover://art/${encodeURIComponent(req.target.bookId)}`
-    } else if (req.target.kind === 'docCover') {
-      // 문서 표지 아트(글자 없음) — 렌더러가 제목을 얹어 doc:setCover로 완성본을 저장한다.
-      const { art } = projectService.coverPathsFor(req.target.path)
-      destAbs = projectService.resolve(art)
-      relOrName = art
-      url = docCoverUrl(art)
-    } else {
-      const root = projectService.rootDir
-      if (!root) throw new Error('열린 프로젝트가 없습니다')
-      const stem = sanitizeAssetName(basename(req.target.path, '.md'))
-      // 본문 삽화는 한 문서에 여러 장이 붙는다 → 이름이 겹치지 않게 번호를 붙인다.
-      const rel =
-        req.target.kind === 'inline'
-          ? await uniqueAssetRel(stem)
-          : `assets/images/${stem}.png`
-      destAbs = projectService.resolve(rel)
-      relOrName = rel
-      url = '' // 렌더러가 assetUrl(rel)로 만든다
-    }
-
-    const engine = await imageService.generate(
-      {
-        destAbsPath: destAbs,
-        ratio: req.ratio,
-        prompt: req.prompt,
-        style: req.style,
-        cover: req.target.kind === 'cover',
-        engine: req.engine
-      },
-      progress,
-      ac.signal
-    )
-
-    if (req.target.kind === 'cover') {
-      await libraryService.noteCoverArt(req.target.bookId)
-      url = `${url}?v=${Date.now()}` // 캐시버스트 — 다시 그리면 새 그림이 보여야 한다
-    } else if (req.target.kind === 'docCover') {
-      url = `${url}?v=${Date.now()}`
-    }
-
-    if (!sender.isDestroyed()) {
-      sender.send('image:done', { requestId: req.requestId, path: relOrName, url, engine })
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    const detail = err instanceof AIError ? err.raw : ''
-    if (!sender.isDestroyed()) {
-      sender.send('image:error', { requestId: req.requestId, message, detail })
-    }
-  } finally {
-    imageJobs.delete(req.requestId)
+    await win.loadURL(pathToFileURL(absPath).toString())
+  } catch (error) {
+    if (!win.isDestroyed()) win.destroy()
+    throw error
   }
-}
-
-/** 표지 그림을 캔버스로 읽을 수 있는 URL(CORS 허용 스킴 — preload의 docCoverUrl과 같은 규칙). */
-function docCoverUrl(rel: string): string {
-  return `ice-cover://doc/${rel.split('/').map(encodeURIComponent).join('/')}`
-}
-
-/** 자료 파일명 안전화(경로 주입 방지). */
-function sanitizeAssetName(name: string): string {
-  const base = basename(name).replace(/[\\/:*?"<>|]/g, '_').trim()
-  return base || 'image'
-}
-
-/** 본문 삽화용 빈 이름 찾기 — `<문서명>-1.png`, `-2`, … 처음 비어 있는 번호. */
-async function uniqueAssetRel(stem: string): Promise<string> {
-  for (let n = 1; n < 1000; n += 1) {
-    const rel = `assets/images/${stem}-${n}.png`
-    try {
-      await fsp.access(projectService.resolve(rel))
-    } catch {
-      return rel // 없는 번호 = 쓸 자리
-    }
-  }
-  return `assets/images/${stem}-${Date.now()}.png`
 }

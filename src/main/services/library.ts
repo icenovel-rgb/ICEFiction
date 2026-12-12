@@ -2,7 +2,7 @@
  * LibraryService — 서재(모든 책을 담는 단일 보관 경로)와 책장(ICEWriter 방식, BLUEPRINT §0.2).
  *
  * 사용자는 폴더를 매번 고르지 않는다. 서재 경로 **하나**를 정해두면(기본 ~/Documents/ICEFiction,
- * 앱 설정 config.json에 기록) 그 안에 책들이 폴더로 쌓인다. "새 소설"은 서재 안에 폴더를 자동
+ * 앱 설정 config.json에 기록) 그 안에 책들이 폴더로 쌓인다. "새 책"은 서재 안에 폴더를 자동
  * 생성한다. 책장은 그 폴더들을 스캔해 카드로 보여준다.
  *
  * 서재를 클라우드 폴더(MYBOX 등)로 바꾸면 여러 컴퓨터가 같은 서재를 공유한다(이식성 §6.11).
@@ -227,27 +227,6 @@ export class LibraryService {
   }
 
   /** 표지 생성 모달이 쓰는 책 정보 — 제목·스타일 바이블·이미 그려둔 아트. */
-  async bookMeta(id: string): Promise<{ title: string; imageStyle?: string; coverArtUrl?: string }> {
-    const folder = await this.bookFolder(id)
-    const manifest = JSON.parse(
-      await fs.readFile(join(folder, MANIFEST), 'utf8')
-    ) as ProjectManifest
-    let coverArtUrl: string | undefined
-    try {
-      const st = await fs.stat(join(folder, COVER_ART))
-      coverArtUrl = `ice-cover://art/${encodeURIComponent(id)}?v=${Math.floor(st.mtimeMs)}`
-    } catch {
-      /* 아직 아트 없음 */
-    }
-    return { title: manifest.title || id, imageStyle: manifest.imageStyle, coverArtUrl }
-  }
-
-  /** 이 책의 이미지 스타일 바이블 저장(모든 그림의 화풍을 맞춘다). */
-  async setBookImageStyle(id: string, style: string): Promise<void> {
-    const folder = await this.bookFolder(id)
-    await this.patchManifest(folder, (m) => ({ ...m, imageStyle: style || undefined }))
-  }
-
   /** AI가 그린 표지 아트(글자 없음)를 매니페스트에 기록. */
   async noteCoverArt(id: string): Promise<void> {
     const folder = await this.bookFolder(id)

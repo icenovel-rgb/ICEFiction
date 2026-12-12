@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import type {
   AssetItem,
+  AssetImportKind,
   BookSummary,
   DocContent,
   DocType,
@@ -75,13 +76,14 @@ interface State {
     opts?: { caseSensitive?: boolean }
   ) => Promise<ReplaceAllResult>
   refreshTree: () => Promise<void>
+  refreshCurrentView: () => Promise<void>
   createDoc: (dir: string, type: DocType, title: string) => Promise<void>
   createFolder: (dir: string, name: string) => Promise<void>
   trashEntry: (path: string) => Promise<void>
   renameEntry: (path: string, newName: string) => Promise<void>
   ingest: (absPaths: string[], targetDir?: string) => Promise<void>
   loadAssets: () => Promise<void>
-  importAssets: () => Promise<string[]>
+  importAssets: (kind?: AssetImportKind) => Promise<string[]>
   /** 자료 파일(AI로 만든 그림 포함)을 휴지통으로 — 목록·프론트매터에서도 함께 걷어낸다(§6.10). */
   trashAsset: (path: string) => Promise<void>
   attachImage: (path: string) => void
@@ -89,6 +91,7 @@ interface State {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: Promise<void> | null = null
 
 const CLEARED = {
   project: null,
@@ -266,20 +269,30 @@ export const useStore = create<State>((set, get) => {
     },
 
     async saveNow() {
-      const { activePath, frontmatter, body, saving } = get()
-      if (!activePath || saving) return
+      if (pendingSave) return pendingSave
+      const { activePath, frontmatter, body } = get()
+      if (!activePath) return
       if (saveTimer) {
         clearTimeout(saveTimer)
         saveTimer = null
       }
       set({ saving: true })
-      try {
-        await window.api.saveDoc({ path: activePath, frontmatter, body })
-        set({ dirty: false })
-        await get().refreshTree()
-      } finally {
-        set({ saving: false })
-      }
+      pendingSave = (async () => {
+        try {
+          await window.api.saveDoc({ path: activePath, frontmatter, body })
+          const current = get()
+          if (current.activePath === activePath && current.body === body && current.frontmatter === frontmatter) {
+            set({ dirty: false })
+          } else if (current.dirty) {
+            scheduleSave()
+          }
+          await get().refreshTree()
+        } finally {
+          pendingSave = null
+          set({ saving: false })
+        }
+      })()
+      return pendingSave
     },
 
     /**
@@ -310,7 +323,26 @@ export const useStore = create<State>((set, get) => {
     },
 
     async refreshTree() {
-      set({ tree: await window.api.refreshTree() })
+      const project = get().project
+      const tree = await window.api.refreshTree()
+      if (get().project === project) set({ tree })
+    },
+
+    async refreshCurrentView() {
+      const { project, activePath, galleryPath, saving, dirty } = get()
+      if (!project) {
+        await get().loadLibrary()
+        return
+      }
+      if (dirty || saving) await get().saveNow()
+      if (get().project !== project) return
+      await Promise.all([get().refreshTree(), get().loadAssets()])
+      if (!activePath || galleryPath || get().project !== project || get().activePath !== activePath || get().dirty) return
+      const doc = await window.api.readDoc(activePath)
+      const current = get()
+      if (current.project !== project || current.activePath !== activePath || current.galleryPath || current.dirty) return
+      if (current.body === doc.body && JSON.stringify(current.frontmatter) === JSON.stringify(doc.frontmatter)) return
+      set({ body: doc.body, frontmatter: doc.frontmatter, docVersion: current.docVersion + 1 })
     },
 
     async createDoc(dir, type, title) {
@@ -345,11 +377,13 @@ export const useStore = create<State>((set, get) => {
     },
 
     async loadAssets() {
-      set({ assets: await window.api.listAssets() })
+      const project = get().project
+      const assets = await window.api.listAssets()
+      if (get().project === project) set({ assets })
     },
 
-    async importAssets() {
-      const imported = await window.api.importAssets()
+    async importAssets(kind) {
+      const imported = await window.api.importAssets(kind)
       if (imported.length > 0) {
         await get().refreshTree()
         await get().loadAssets()

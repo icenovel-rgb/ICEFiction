@@ -135,6 +135,7 @@ async function main() {
      *  ④ 바꾼 뒤 같은 말로 다시 찾으면 결과가 없다
      */
     const bookDir = join(home, 'ICEFiction', '검색북')
+    await page.keyboard.press(`${MOD}+Shift+F`)
     await page.fill('.search-panel .search-head input[type=text]', '유리케')
     await page.waitForSelector('.search-file', { timeout: 4000 })
     await page.fill('.search-replace', '세이라')

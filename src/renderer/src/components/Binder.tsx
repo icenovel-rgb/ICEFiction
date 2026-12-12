@@ -8,12 +8,13 @@
  * 문서는 평범하게 둔다. 정렬도 **문서 먼저, 폴더 나중**이라 섹션의 알맹이가 맨 위에 온다
  * (문체지침이 [문체] 바로 아래 — main의 sortNodes).
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { TreeNode } from '../../../shared/types'
 import { useStore } from '../state/store'
 import { openConfirm, openPrompt } from '../ui/dialogs'
 import {
   folderLabelOf,
+  planningTree,
   SECTION_GLYPH,
   SECTION_LABEL,
   SECTION_TYPE,
@@ -69,6 +70,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }): React.ReactEle
   const activePath = useStore((s) => s.activePath)
   const selectDoc = useStore((s) => s.selectDoc)
   const createDoc = useStore((s) => s.createDoc)
+  const createFolder = useStore((s) => s.createFolder)
   const isActive = activePath === node.path
 
   if (node.isDir) {
@@ -79,7 +81,18 @@ function Row({ node, depth }: { node: TreeNode; depth: number }): React.ReactEle
         defaultValue: '제목 없음',
         confirmLabel: '만들기'
       })
-      if (title) await createDoc(node.path, SECTION_TYPE[sectionOf(node.path)] ?? 'note', title)
+      if (title) {
+        await createDoc(node.path, sectionOf(node.path) === 'manuscript' ? 'chapter' : 'note', title)
+        setOpen(true)
+      }
+    }
+    async function onAddFolder(e: React.MouseEvent): Promise<void> {
+      e.stopPropagation()
+      const name = await openPrompt({ title: '새 하위 폴더', confirmLabel: '만들기' })
+      if (name) {
+        await createFolder(node.path, name)
+        setOpen(true)
+      }
     }
     return (
       <div className="binder-folder">
@@ -97,7 +110,10 @@ function Row({ node, depth }: { node: TreeNode; depth: number }): React.ReactEle
           <button className="binder-row-add" onClick={onAddInside} title="여기에 문서 추가">
             +
           </button>
-          <RowTools node={node} />
+          <button className="binder-row-add" onClick={onAddFolder} title="여기에 폴더 추가">
+            ❑
+          </button>
+          {node.path.includes('/') && <RowTools node={node} />}
         </div>
         {/*
           안내선(왼쪽 세로줄) — 어디까지가 이 폴더의 내용인지 눈으로 잡아 준다.
@@ -137,15 +153,16 @@ function SectionHeader({ node }: { node: TreeNode }): React.ReactElement {
   const openGallery = useStore((s) => s.openGallery)
   const galleryPath = useStore((s) => s.galleryPath)
   const label = SECTION_LABEL[node.path] ?? node.name
+  const docLabel = node.path === 'manuscript' ? '원고' : '노트'
   const folderLabel = folderLabelOf(node.path)
   const isOpen = galleryPath === node.path
 
   async function onAddDoc(e: React.MouseEvent): Promise<void> {
     e.stopPropagation()
     const title = await openPrompt({
-      title: `새 ${label}`,
+      title: `새 ${docLabel}`,
       defaultValue: '제목 없음',
-      placeholder: `${label} 제목`,
+      placeholder: `${docLabel} 제목`,
       confirmLabel: '만들기'
     })
     if (title) await createDoc(node.path, SECTION_TYPE[node.path] ?? 'note', title)
@@ -176,7 +193,7 @@ function SectionHeader({ node }: { node: TreeNode }): React.ReactElement {
         <button className="binder-add" onClick={onAddFolder} title={`${folderLabel} 추가`}>
           ❑
         </button>
-        <button className="binder-add" onClick={onAddDoc} title={`${label} 추가`}>
+        <button className="binder-add" onClick={onAddDoc} title={`${docLabel} 추가`}>
           +
         </button>
       </div>
@@ -184,9 +201,17 @@ function SectionHeader({ node }: { node: TreeNode }): React.ReactElement {
   )
 }
 
-export function Binder(): React.ReactElement {
+export function Binder({ openAssets }: { openAssets: () => void }): React.ReactElement {
   const tree = useStore((s) => s.tree)
+  const currentPath = useStore((s) => s.galleryPath ?? s.activePath)
+  const [page, setPage] = useState<'manuscript' | 'notes'>('manuscript')
   const openFolder = (): void => void window.api.openProjectFolder()
+  useEffect(() => {
+    if (currentPath) setPage(sectionOf(currentPath) === 'manuscript' ? 'manuscript' : 'notes')
+  }, [currentPath])
+  const section = page === 'manuscript'
+    ? tree.find((node) => node.path === 'manuscript')
+    : planningTree(tree)
 
   return (
     <div className="binder">
@@ -194,9 +219,16 @@ export function Binder(): React.ReactElement {
         <button className="binder-tool" onClick={openFolder} title="프로젝트 폴더 열기">
           📁 폴더 열기
         </button>
+        <button className="binder-tool" onClick={openAssets} title="참고 문서와 미디어 보기">
+          자료 보기
+        </button>
+      </div>
+      <div className="binder-tabs" role="group" aria-label="책 구성">
+        <button aria-pressed={page === 'manuscript'} onClick={() => setPage('manuscript')}>원고</button>
+        <button aria-pressed={page === 'notes'} onClick={() => setPage('notes')}>기획</button>
       </div>
       <div className="binder-body">
-        {tree.map((section) => (
+        {section && (
           <div key={section.path} className="binder-section-block">
             <SectionHeader node={section} />
             {section.children?.map((c) => <Row key={c.path} node={c} depth={0} />)}
@@ -204,7 +236,7 @@ export function Binder(): React.ReactElement {
               <div className="binder-empty">비어 있음 — 오른쪽 <b>+</b>로 만드세요</div>
             )}
           </div>
-        ))}
+        )}
       </div>
     </div>
   )

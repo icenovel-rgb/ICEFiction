@@ -4,7 +4,7 @@
  * 예전엔 라벨·타입·글리프 표가 두 파일에 따로 있었다. 한쪽만 고치면 같은 섹션이 화면마다 다른
  * 이름·아이콘으로 보인다 — 계층을 눈으로 알아보게 하는 것이 목적인데 그 근거가 갈라져 있으면 안 된다.
  */
-import type { DocType } from '../../../shared/types'
+import type { DocType, TreeNode } from '../../../shared/types'
 
 /** 최상위 섹션 폴더 이름(main의 SECTIONS와 순서·이름이 같다). */
 export const SECTION_DIRS = ['manuscript', 'characters', 'world', 'notes', 'style'] as const
@@ -13,7 +13,7 @@ export const SECTION_LABEL: Record<string, string> = {
   manuscript: '원고',
   characters: '캐릭터',
   world: '세계관',
-  notes: '노트',
+  notes: '기획',
   style: '문체'
 }
 
@@ -73,5 +73,15 @@ export function sectionOf(path: string): string {
 
 /** 이 섹션에서 폴더를 뭐라고 부르는가 — 원고만 '부(Part)', 나머지는 '카테고리'. */
 export function folderLabelOf(section: string): string {
-  return section === 'manuscript' ? '부' : '카테고리'
+  return section === 'manuscript' ? '부' : '폴더'
+}
+
+/** 기존 책의 자료 경로를 보존하며 기획 아래서 모든 기획 문서를 탐색한다. */
+export function planningTree(tree: TreeNode[]): TreeNode | undefined {
+  const notes = tree.find((node) => node.path === 'notes')
+  if (!notes) return undefined
+  const existingFolders = tree
+    .filter((node) => node.path !== 'manuscript' && node.path !== 'notes' && node.children?.length)
+    .map((node) => ({ ...node, name: SECTION_LABEL[node.path] ?? node.name }))
+  return { ...notes, name: '기획', children: [...(notes.children ?? []), ...existingFolders] }
 }

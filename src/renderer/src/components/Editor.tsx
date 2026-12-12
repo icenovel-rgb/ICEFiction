@@ -10,20 +10,18 @@
  * 동기화 루프 방지: 문서를 전환하며 프로그램이 내용을 갈아끼울 때는 syncing 플래그를 세워
  * updateListener가 그 변경을 사용자 입력으로 오인해 store에 되쓰지 않게 한다.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { acceptCompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { markdown } from '@codemirror/lang-markdown'
-import { useAi } from '../state/ai'
 import { useSession } from '../state/session'
 import { useSettings } from '../state/settings'
 import { useStore } from '../state/store'
 import { bottomPadPx } from '../../../shared/bottomPad'
 import { setEditorView } from '../lib/editorBridge'
-import { acceptGhost, clearGhost, ghostField, type GhostState } from '../lib/ghostText'
 import { slashMenu } from '../lib/slashMenu'
 import { markdownExtras } from '../lib/markdownView'
 import { dashHang } from '../lib/dashHang'
@@ -61,19 +59,7 @@ const writingKeymap = [
   { key: 'Mod-b', run: toggleBold },
   { key: 'Mod-i', run: toggleItalic },
   { key: 'Mod-u', run: toggleUnderline },
-  // AI 제안이 떠 있으면 Tab=채택 / Esc=버리기. 제안이 없으면 false를 돌려 기존 동작으로 넘긴다.
-  { key: 'Tab', run: (v: EditorView) => acceptGhost(v) },
-  // 슬래시 메뉴가 떠 있을 때도 Tab으로 고른다(Enter만 되면 "Tab=확정" 감각이 끊긴다).
   { key: 'Tab', run: acceptCompletion },
-  {
-    key: 'Escape',
-    run: (v: EditorView) => {
-      if (!clearGhost(v)) return false
-      useAi.getState().cancel() // 생성 중이었다면 함께 멈춘다
-      useAi.getState().notify(null)
-      return true
-    }
-  },
   { key: 'Tab', run: indentWithFullWidthSpace },
   { key: 'Shift-Tab', run: outdentFullWidthSpace },
   { key: 'Mod-Shift-l', run: alignCommand('left') },
@@ -209,117 +195,7 @@ const bottomScrollMargin = EditorView.scrollMargins.of((view) => {
 })
 
 /** 빈 문서에 흐리게 뜨는 안내 — `/`가 있다는 걸 아무 데도 안 적으면 아무도 못 찾는다. */
-const PLACEHOLDER = '여기에 이야기를 쓰세요.  「/」를 치면 AI 명령(이어쓰기·다듬기·묘사·대사·줄거리·삽화)이 뜹니다.'
-
-/**
- * AI 제안 안내 막대(§6.1a) — 흐린 글씨가 떠 있는 동안 본문 아래에 상주한다.
- *
- * 고스트 옆 꼬리표만으로는 스크롤 밖으로 밀리면 안 보이고, 마우스로 쓰는 사람에겐 누를 곳이 없다.
- * 그래서 같은 약속(Tab 확정 · Esc 취소)을 **누를 수 있는 단추**로 한 번 더 적는다.
- */
-function GhostBar({ ghost, view }: { ghost: GhostState; view: EditorView | null }): React.ReactElement {
-  const busy = ghost.status === 'streaming'
-  const cancel = (): void => {
-    clearGhost(view ?? undefined)
-    if (busy) useAi.getState().cancel()
-    useAi.getState().notify(null)
-    view?.focus()
-  }
-  return (
-    <div className={`ghost-bar${busy ? ' busy' : ''}`} role="status">
-      <span className="ghost-bar-what">
-        <b>{ghost.label || 'AI 제안'}</b>
-        {busy ? ' 쓰는 중…' : ' — 흐린 글씨는 아직 원고에 없습니다'}
-      </span>
-      {!busy && (
-        <button className="ghost-btn accept" onClick={() => acceptGhost(view ?? undefined)}>
-          <kbd>Tab</kbd> 확정
-        </button>
-      )}
-      <button className="ghost-btn" onClick={cancel}>
-        <kbd>Esc</kbd> {busy ? '중지' : '취소'}
-      </button>
-    </div>
-  )
-}
-
-/**
- * 슬래시 명령의 한 줄 지시 입력(§6.1b) — "어떤 내용으로 이어써 달라"를 그 자리에서 덧붙인다.
- *
- * 모달이 아니라 본문 아래 막대인 이유: 슬래시 명령의 요점이 "패널로 시선을 옮기지 않고 쓰던
- * 자리에서 부른다"이기 때문이다. 비우고 Enter면 지시 없이 그대로 실행한다 — 입력은 **선택**이다.
- */
-function SlashAskBar({ view }: { view: EditorView | null }): React.ReactElement | null {
-  const pending = useAi((s) => s.pendingAsk)
-  const [text, setText] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  // 막대가 뜰 때마다 빈 칸으로 시작하고 바로 칠 수 있게 한다.
-  useEffect(() => {
-    if (!pending) return
-    setText('')
-    inputRef.current?.focus()
-  }, [pending])
-
-  if (!pending) return null
-  const ask = pending.cmd.ask
-
-  const run = (): void => {
-    useAi.getState().submitAsk(text)
-    view?.focus()
-  }
-  const cancel = (): void => {
-    useAi.getState().cancelAsk()
-    view?.focus()
-  }
-
-  return (
-    <div className="ghost-bar slash-ask" role="dialog">
-      <span className="ghost-bar-what">
-        <b>{pending.cmd.label}</b> {ask?.title ?? '어떻게 할까요?'}
-      </span>
-      <input
-        ref={inputRef}
-        className="slash-ask-input"
-        value={text}
-        placeholder={ask?.placeholder ?? '비워 두면 그냥 실행합니다'}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          // 한글 조합 중의 Enter는 글자를 확정하는 키다 — 여기서 가로채면 마지막 글자가 잘린다.
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-            e.preventDefault()
-            run()
-          } else if (e.key === 'Escape') {
-            e.preventDefault()
-            cancel()
-          }
-        }}
-      />
-      <button className="ghost-btn accept" onClick={run}>
-        <kbd>Enter</kbd> 실행
-      </button>
-      <button className="ghost-btn" onClick={cancel}>
-        <kbd>Esc</kbd> 취소
-      </button>
-    </div>
-  )
-}
-
-/** 슬래시 명령이 남긴 한마디(실패·저장 완료). 잠시 뒤 스스로 사라진다. */
-function NoticeBar({ text }: { text: string }): React.ReactElement {
-  useEffect(() => {
-    const t = setTimeout(() => useAi.getState().notify(null), 6000)
-    return () => clearTimeout(t)
-  }, [text])
-  return (
-    <div className="ghost-notice" role="status">
-      {text}
-      <button className="ghost-notice-x" onClick={() => useAi.getState().notify(null)} title="닫기">
-        ✕
-      </button>
-    </div>
-  )
-}
+const PLACEHOLDER = '여기에 원고를 쓰세요.'
 
 /** 커서를 적어 두기까지 기다리는 시간 — 타이핑 중에 계속 쓰지 않게. */
 const SPOT_DEBOUNCE_MS = 600
@@ -327,6 +203,7 @@ const SPOT_DEBOUNCE_MS = 600
 export function Editor(): React.ReactElement {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
+  const displayedPath = useRef<string | null>(null)
   const syncingRef = useRef(false)
   // 쓰던 자리(§6.1) — 마지막으로 본 값과 대기 중인 타이머. 문서를 떠날 때 **그 문서의 경로로** 적어야
   // 하므로 경로까지 함께 들고 있는다(전환 뒤에 store를 읽으면 새 문서 경로가 잡힌다).
@@ -367,9 +244,6 @@ export function Editor(): React.ReactElement {
   const docVersion = useStore((s) => s.docVersion)
   const pendingJump = useStore((s) => s.pendingJump)
   // CM 안의 제안 상태를 React로 끌어온다(막대를 그리려면 필요하다).
-  const [ghost, setGhost] = useState<GhostState | null>(null)
-  const notice = useAi((s) => s.inlineNotice)
-  const pendingAsk = useAi((s) => s.pendingAsk)
 
   // 뷰는 마운트 시 한 번만 생성 — 호스트는 항상 DOM에 있으므로 여기서 확실히 만들어진다.
   useEffect(() => {
@@ -393,11 +267,10 @@ export function Editor(): React.ReactElement {
            * 겸사겸사 `---`은 이제 문단 바로 아래에서도 제목이 아니라 가로 구분선으로 파싱된다.
            */
           markdown({ extensions: [{ remove: ['SetextHeading'] }] }),
+          slashMenu(),
           ...markdownExtras,
           dashHang, // 줄표 줄은 넘어간 줄을 줄표 뒤 글자에 맞춘다(내어쓰기, §8.1)
           smartTyping, // 따옴표 자동 짝 + 줄 앞 `--` → 불릿(§6.1c)
-          ghostField, // AI 제안(흐린 글씨) — 문서를 건드리지 않는 위젯(§6.1a)
-          slashMenu(), // 본문 `/` 명령(§6.1b)
           placeholder(PLACEHOLDER), // 빈 문서에서 `/`의 존재를 알린다
           // 이미지 드롭을 CM 레벨에서 가로챈다 — 기본 동작(파일/URL을 텍스트로 삽입)을 막고
           // 표준 마크다운 ![](문서기준 상대경로)로 삽입 → 인라인 렌더(§6.10) + 다른 앱에서도 열림.
@@ -457,9 +330,6 @@ export function Editor(): React.ReactElement {
             if (u.docChanged && !syncingRef.current) {
               useStore.getState().setBody(u.state.doc.toString())
             }
-            // 제안이 생기고·자라고·사라질 때만 React에 알린다(매 입력마다 리렌더하지 않게).
-            const now = u.state.field(ghostField, false) ?? null
-            if (now !== (u.startState.field(ghostField, false) ?? null)) setGhost(now)
             // 쓰던 자리 기억(§6.1) — 커서가 멈추면 적어 둔다(매 이동마다 localStorage를 두드리지 않게).
             if (u.selectionSet || u.docChanged) scheduleSpot(u.view)
           })
@@ -467,7 +337,7 @@ export function Editor(): React.ReactElement {
       })
     })
     viewRef.current = view
-    setEditorView(view) // AI 패널이 선택·본문을 읽고 결과를 삽입할 수 있게 등록
+    setEditorView(view)
     if (useStore.getState().activePath) view.focus()
     return () => {
       setEditorView(null)
@@ -484,12 +354,22 @@ export function Editor(): React.ReactElement {
       effects: editableRef.current.reconfigure(EditorView.editable.of(activePath != null))
     })
     const next = useStore.getState().body
+    const sameDocument = !!activePath && displayedPath.current === activePath
+    displayedPath.current = activePath
     if (next !== view.state.doc.toString()) {
+      const { anchor, head } = view.state.selection.main
+      const scrollTop = view.scrollDOM.scrollTop
       syncingRef.current = true
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } })
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: next },
+        selection: sameDocument ? { anchor: Math.min(anchor, next.length), head: Math.min(head, next.length) } : undefined
+      })
       syncingRef.current = false
+      if (sameDocument) requestAnimationFrame(() => {
+        if (displayedPath.current === activePath && viewRef.current === view) view.scrollDOM.scrollTop = scrollTop
+      })
     }
-    if (activePath) view.focus()
+    if (activePath && !sameDocument) view.focus()
     // 이 문서를 떠나기 직전(다음 문서로 갈아끼우기 전)에 마지막 자리를 확정해 둔다.
     return () => {
       flushSpot()
@@ -540,14 +420,6 @@ export function Editor(): React.ReactElement {
         <div className="editor-empty">
           <p>왼쪽 바인더에서 문서를 선택하거나 새로 만드세요.</p>
         </div>
-      )}
-      {/* 지시 입력이 떠 있는 동안엔 그것만 보인다 — 같은 자리에 두 막대가 겹치지 않게. */}
-      {pendingAsk ? (
-        <SlashAskBar view={viewRef.current} />
-      ) : ghost ? (
-        <GhostBar ghost={ghost} view={viewRef.current} />
-      ) : (
-        notice && <NoticeBar text={notice} />
       )}
     </div>
   )

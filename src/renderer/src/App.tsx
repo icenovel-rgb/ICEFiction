@@ -4,15 +4,11 @@
  * 파일 드래그드롭 → assets 반입(§6.10).
  */
 import { useEffect, useRef, useState } from 'react'
-import { AiPanel } from './components/AiPanel'
-import { AssetPicker } from './components/AssetPicker'
 import { AssetsPanel } from './components/AssetsPanel'
 import { Binder } from './components/Binder'
 import { DialogHost } from './components/DialogHost'
 import { Editor } from './components/Editor'
 import { HelpPanel } from './components/HelpPanel'
-import { ImageStudio } from './components/ImageStudio'
-import { Inspector } from './components/Inspector'
 import { Library } from './components/Library'
 import { Lightbox } from './components/Lightbox'
 import { SearchPanel } from './components/SearchPanel'
@@ -20,7 +16,6 @@ import { SectionGallery } from './components/SectionGallery'
 import { StatusBar } from './components/StatusBar'
 import { UpdateBar } from './components/UpdateBar'
 import { ViewSettings } from './components/ViewSettings'
-import { useAi } from './state/ai'
 import { useStore } from './state/store'
 import { applySettings, useSettings } from './state/settings'
 import { useHelp } from './ui/help'
@@ -30,25 +25,16 @@ export function App(): React.ReactElement {
   const loadLibrary = useStore((s) => s.loadLibrary)
   const settings = useSettings()
   const [zoomPct, setZoomPct] = useState<number | null>(null)
+  const [refreshError, setRefreshError] = useState(false)
 
   useEffect(() => {
     void loadLibrary()
   }, [loadLibrary])
 
-  /**
-   * AI 자동 연결(§7.3) — 지난번에 쓰던 프로바이더로 앱이 알아서 붙는다.
-   *
-   * 설정은 전부터 저장되고 있었지만 **아무도 연결 확인을 부르지 않아서**, 켤 때마다 "연결 안 됨"으로
-   * 보이고 설정 폼이 강제로 펼쳐졌다(사용자 지적). 여기서 한 번만 확인한다 — AI 패널을 열지 않아도
-   * 슬래시 명령이 바로 되도록 앱 껍데기에서 돈다. 실패해도 저장된 설정은 그대로 두고(말없이 기본값으로
-   * 되돌리지 않는다), 패널이 사유와 함께 '기본값으로 되돌리기'를 제안한다.
-   */
-  useEffect(() => {
-    void (async () => {
-      await useAi.getState().loadConfig()
-      await useAi.getState().check()
-    })()
-  }, [])
+  useEffect(() => window.api.onRefresh(() => {
+    setRefreshError(false)
+    void useStore.getState().refreshCurrentView().catch(() => setRefreshError(true))
+  }), [])
 
   // 설정을 CSS 변수로 반영(테마·글꼴·줄번호). 변경 시마다 즉시 적용.
   useEffect(() => {
@@ -96,10 +82,14 @@ export function App(): React.ReactElement {
       <UpdateBar />
       <HelpPanel />
       <DialogHost />
-      <AssetPicker />
-      <ImageStudio />
       <Lightbox />
       {zoomPct !== null && <div className="zoom-pill">{zoomPct}%</div>}
+      {refreshError && (
+        <div className="toast" role="alert">
+          열린 화면을 새로고침할 수 없습니다. 파일 위치를 확인하세요.
+          <button onClick={() => setRefreshError(false)} aria-label="닫기">✕</button>
+        </div>
+      )}
     </>
   )
 }
@@ -114,7 +104,8 @@ function Workspace(): React.ReactElement {
   const patch = useSettings((s) => s.patch)
   const [dragging, setDragging] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  const [tab, setTab] = useState<'inspector' | 'assets' | 'search' | 'ai' | 'view'>('inspector')
+  const [tab, setTab] = useState<'assets' | 'view'>('assets')
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchFocusToken, setSearchFocusToken] = useState(0)
 
   // 집중 모드 = 양쪽 패널 접기. Ctrl+\ 로 토글(원고에만 집중해 글쓰기).
@@ -128,13 +119,12 @@ function Workspace(): React.ReactElement {
         e.preventDefault()
         toggleFocus()
       }
-      // Ctrl+Shift+F = 책 전체 검색(§6.9) — 패널을 열고 검색 탭 + 입력 포커스(토큰 증가로 재포커스).
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'F' || e.key === 'f')) {
         e.preventDefault()
-        patch({ rightOpen: true })
-        setTab('search')
+        setSearchOpen(true)
         setSearchFocusToken((t) => t + 1)
       }
+      if (e.key === 'Escape' && searchOpen) setSearchOpen(false)
       // F1 = 문법·단축키 도움말(어느 프로그램에서나 도움말 자리).
       if (e.key === 'F1') {
         e.preventDefault()
@@ -144,7 +134,7 @@ function Workspace(): React.ReactElement {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [binderOpen, rightOpen])
+  }, [binderOpen, rightOpen, searchOpen])
   // dragenter/leave가 자식 요소마다 쌍으로 발생해 깜빡이므로 깊이를 세어 0이 될 때만 오버레이를 끈다.
   const dragDepth = useRef(0)
 
@@ -248,7 +238,14 @@ function Workspace(): React.ReactElement {
           rightOpen ? ' right-on' : ''
         }`}
       >
-        {binderOpen && <Binder />}
+        {binderOpen && (
+          <Binder
+            openAssets={() => {
+              setTab('assets')
+              patch({ rightOpen: true })
+            }}
+          />
+        )}
         {/* 에디터(CM6 호스트)는 항상 마운트해 둔다 — 언마운트하면 뷰가 다시 안 만들어진다(Editor.tsx 주석).
             섹션 갤러리는 그 위를 덮는 오버레이로 띄운다. */}
         <div className="content">
@@ -258,45 +255,32 @@ function Workspace(): React.ReactElement {
         {rightOpen && (
         <div className="rightpanel">
           <div className="rightpanel-tabs">
-            <button
-              className={tab === 'inspector' ? 'active' : ''}
-              onClick={() => setTab('inspector')}
-            >
-              인스펙터
-            </button>
             <button className={tab === 'assets' ? 'active' : ''} onClick={() => setTab('assets')}>
               자료
-            </button>
-            <button
-              className={tab === 'search' ? 'active' : ''}
-              onClick={() => setTab('search')}
-              title="책 전체 검색 (Ctrl+Shift+F)"
-            >
-              검색
-            </button>
-            <button className={tab === 'ai' ? 'active' : ''} onClick={() => setTab('ai')}>
-              AI
             </button>
             <button className={tab === 'view' ? 'active' : ''} onClick={() => setTab('view')}>
               보기
             </button>
           </div>
           <div className="rightpanel-body">
-            {tab === 'inspector' ? (
-              <Inspector />
-            ) : tab === 'assets' ? (
-              <AssetsPanel />
-            ) : tab === 'search' ? (
-              <SearchPanel focusToken={searchFocusToken} />
-            ) : tab === 'ai' ? (
-              <AiPanel />
-            ) : (
-              <ViewSettings />
-            )}
+            {tab === 'assets' ? <AssetsPanel /> : <ViewSettings />}
           </div>
         </div>
         )}
       </div>
+      {searchOpen && (
+        <div className="modal-backdrop" onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setSearchOpen(false)
+        }}>
+          <div className="book-search-dialog" role="dialog" aria-modal="true" aria-label="책 전체 검색">
+            <div className="picker-head">
+              <span>책 전체 검색</span>
+              <button className="modal-close" onClick={() => setSearchOpen(false)} aria-label="닫기">✕</button>
+            </div>
+            <SearchPanel focusToken={searchFocusToken} onNavigate={() => setSearchOpen(false)} />
+          </div>
+        </div>
+      )}
       <StatusBar />
       {dragging && <div className="drop-overlay">여기에 놓아 자료로 반입</div>}
       {toast && <div className="toast">{toast}</div>}

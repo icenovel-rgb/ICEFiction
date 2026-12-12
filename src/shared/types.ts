@@ -78,7 +78,6 @@ export interface ProjectManifest {
   /** 책장에서의 수동 정렬 순서(작을수록 앞). 없으면 최근 수정순으로 뒤에 붙는다. */
   order?: number
   /** 이미지 생성 스타일 바이블 — 이 책의 모든 그림이 같은 화풍을 갖게 한다(§7.6). */
-  imageStyle?: string
 }
 
 /** 서재(책장)에 놓인 책 한 권의 요약. id = 서재 안 폴더명. */
@@ -133,6 +132,16 @@ export interface AssetItem {
   kind: 'image' | 'video' | 'other'
 }
 
+export interface BookReference {
+  source: string
+  target: string
+  label: string
+  kind: 'image' | 'link' | 'file'
+  localPath?: string
+}
+
+export type AssetImportKind = 'image' | 'file'
+
 // ── 책 전체 검색(BLUEPRINT §6.9) ──
 
 /**
@@ -186,150 +195,6 @@ export interface ReplaceAllResult {
   backupDir: string | null
 }
 
-// ── AI 어시스턴트(BLUEPRINT §7) ──
-
-/** 프로바이더 계열. openai=OpenAI 호환(Ollama·LM Studio·OpenRouter 포함), cli=`claude -p` 등. */
-export type AIProviderKind = 'openai' | 'anthropic' | 'cli'
-
-export interface AIConfig {
-  kind: AIProviderKind
-  model: string
-  /** OpenAI 호환 base URL (예: Ollama http://localhost:11434/v1). */
-  baseUrl?: string
-  /** CLI 실행 파일명 (claude/codex/gemini). */
-  cliCommand?: string
-  /** 렌더러 표시용 — 키 존재 여부만(키 값 자체는 절대 렌더러로 넘기지 않는다, §7.4). */
-  hasKey?: boolean
-}
-
-export type AIErrorKind =
-  | 'auth_expired'
-  | 'rate_limited'
-  | 'quota_exhausted'
-  | 'not_installed'
-  | 'network'
-  | 'cancelled'
-  | 'other'
-
-export interface AIConnStatus {
-  ok: boolean
-  state: 'ok' | 'auth' | 'limit' | 'missing' | 'error'
-  detail: string
-}
-
-/**
- * AI에게 함께 보내는 자료 첨부(§7.5). 렌더러→main으로는 참조(kind·name·path)만 넘기고, main이
- * 생성 직전에 이미지 base64/PDF 텍스트를 채운다(dataBase64·text). 큰 데이터의 이중 IPC 전송을 피한다.
- */
-export interface AIAttachment {
-  kind: 'image' | 'text'
-  name: string // 표시용 파일명
-  path: string // 프로젝트 루트 기준 상대 POSIX 경로
-  mediaType?: string // 이미지 MIME (image/png 등)
-  dataBase64?: string // 이미지 원본 바이트(main이 채움)
-  text?: string // PDF·텍스트 추출 결과(main이 채움)
-  /** 파일의 절대경로(main이 채움) — CLI 에이전트에게 "이 파일을 직접 열어 보라"고 알려 줄 때 쓴다(§7.5). */
-  absPath?: string
-}
-
-/** 첨부 자료 요약(렌더러 칩·토큰 추정용) — 실제 데이터는 담지 않는다. */
-export interface AIAttachmentInfo {
-  kind: 'image' | 'text'
-  name: string
-  path: string
-  mediaType?: string
-  chars?: number // 텍스트/PDF 추출 글자수
-  ok: boolean // AI가 실제로 활용 가능한지(이미지=항상, PDF=텍스트 있음)
-  note: string // 사람이 읽는 상태 설명(예: "PDF · 약 3,200자")
-}
-
-export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant'
-  content: string
-  /** 이 메시지에 딸린 자료 첨부(현재는 사용자 메시지에만). 참조만 담고 main이 데이터를 채운다. */
-  attachments?: AIAttachment[]
-}
-
-/** 컨텍스트 빌더가 자동 포함한 항목 하나(칩 표시용, §7.2). */
-export interface AIContextChip {
-  label: string
-  kind: 'scene' | 'character' | 'world' | 'synopsis' | 'asset' | 'style'
-}
-
-/** 매 요청마다 조립되는 집필 맥락 — AI가 "항상 보는" 것. */
-export interface AIContext {
-  text: string
-  chips: AIContextChip[]
-  estTokens: number
-}
-
-// ── 이미지 생성(BLUEPRINT §7.6) ──
-
-/** 이미지 생성 CLI 엔진. 텍스트 AI 설정과 별개다. */
-export type ImageEngine = 'agy' | 'codex' | 'gemini'
-
-export interface ImageEngineInfo {
-  engine: ImageEngine
-  ok: boolean
-  detail: string // 버전 또는 "없음" 사유
-}
-
-/** 그림을 어디에 붙일 것인가. */
-export type ImageTarget =
-  | { kind: 'doc'; path: string } // 문서(캐릭터·장소…) 첨부 이미지 → 프론트매터 images
-  | { kind: 'cover'; bookId: string } // 책 표지 아트(글자 없음) → 제목은 앱이 얹는다
-  | { kind: 'docCover'; path: string } // 문서(챕터) 표지 아트(글자 없음) → 제목은 앱이 얹는다
-  | { kind: 'inline'; path: string } // 본문 삽화(/삽화) → 커서 자리에 ![](경로)로 삽입
-
-export interface ImageGenRequest {
-  requestId: string
-  target: ImageTarget
-  /** 장면 프롬프트(사용자가 모달에서 확인·수정한 최종본) */
-  prompt: string
-  /** 프로젝트 공통 스타일 바이블 */
-  style?: string
-  /** 화면 비율(§7.6) — 엔진이 못 맞추면 앱이 중앙 기준으로 잘라 맞춘다. */
-  ratio: import('./imagePrompt').AspectRatio
-  engine: ImageEngine | 'auto'
-}
-
-export interface ImageGenResult {
-  requestId: string
-  /** 문서 이미지: 프로젝트 루트 기준 상대 POSIX. 표지 아트: ice-cover URL로 볼 수 있는 파일명. */
-  path: string
-  /** 표지 아트를 렌더러가 캔버스로 읽을 수 있는 URL(제목 합성용). */
-  url: string
-  engine: ImageEngine
-}
-
-export interface ImageProgress {
-  requestId: string
-  text: string
-}
-export interface ImageErrorEvent {
-  requestId: string
-  message: string
-  detail: string
-}
-
-/** 스트리밍 이벤트 페이로드(preload onAi* → 렌더러). */
-export interface AIDelta {
-  requestId: string
-  text: string
-}
-export interface AIDone {
-  requestId: string
-  text: string
-}
-export interface AIErrorEvent {
-  requestId: string
-  kind: AIErrorKind
-  message: string
-}
-
-// ── 업데이트 확인(BLUEPRINT §9.1) ──
-
-/** GitHub 릴리스에 직접 물어본 결과. checked=false면 확인 자체가 실패한 것(조용히 넘긴다). */
 export interface UpdateInfo {
   /** 확인이 실제로 성공했는가(네트워크·API 실패면 false). */
   checked: boolean
@@ -366,9 +231,7 @@ export interface IceApi {
   /** 표지 제거 — 표지 파일 삭제 + 매니페스트 cover 해제. */
   removeBookCover(id: string): Promise<LibraryInfo>
   /** 책 정보(제목·스타일 바이블·표지 아트) — 표지 생성 모달이 쓴다. */
-  getBookMeta(id: string): Promise<{ title: string; imageStyle?: string; coverArtUrl?: string }>
   /** 이 책의 이미지 스타일 바이블 저장. */
-  setBookImageStyle(id: string, style: string): Promise<void>
   /** 책장 수동 정렬 — 넘겨준 id 순서대로 각 책 매니페스트 order를 다시 매긴다. */
   reorderBooks(orderedIds: string[]): Promise<LibraryInfo>
   revealLibrary(): Promise<void>
@@ -385,13 +248,19 @@ export interface IceApi {
   zoomBy(delta: number): number
   zoomReset(): number
   ingestFiles(absolutePaths: string[], targetDir?: string): Promise<IngestResult>
-  importAssets(): Promise<string[]> // 파일 선택창으로 이미지·자료 반입 → 반입된 상대경로
+  importAssets(kind?: AssetImportKind): Promise<string[]>
   listAssets(): Promise<AssetItem[]>
+  listBookReferences(): Promise<BookReference[]>
+  openReferenceLink(url: string): Promise<void>
+  onRefresh(callback: () => void): () => void
   /**
    * 자료 파일(AI로 만든 그림 포함)을 `trash/`로 옮긴다(§6.10). 지우는 게 아니라 옮기는 것이라
    * 문서에 박혀 있던 그림도 탐색기에서 되돌릴 수 있다. `assets/` 안의 파일만 받는다.
    */
   trashAsset(relPath: string): Promise<void>
+  /** PDF는 앱의 PDF 창에서, 전자책과 다른 자료 문서는 연결된 기본 앱으로 연다. */
+  openAssetDocument(relPath: string): Promise<void>
+  openReferenceFolder(): Promise<void>
   assetUrl(relPath: string): string
   /** 문서 표지(제목까지 얹은 완성본)를 저장 — assets/covers/<문서명>.png. 반환 = 루트 기준 상대 경로. */
   saveDocCover(docPath: string, base64Png: string): Promise<string>
@@ -418,37 +287,4 @@ export interface IceApi {
     replacement: string,
     opts?: SearchAllOptions
   ): Promise<ReplaceAllResult>
-  // ── AI ──
-  buildAiContext(
-    currentPath: string | null,
-    currentBody: string,
-    includeAssets?: boolean,
-    /** 문체 방(style/)을 하네스로 실을지 — 기본 켜짐(§7.2a). */
-    includeStyle?: boolean
-  ): Promise<AIContext>
-  /** 자료(이미지·PDF·텍스트)의 첨부 가능 여부·요약을 조사(칩·토큰 추정용). */
-  aiAttachmentInfo(relPath: string): Promise<AIAttachmentInfo>
-  /** 열람 프로토콜(§7.5) — AI가 `[[열람: 경로]]`로 요청한 파일을 읽어 첨부로 돌려준다(최대 5개). */
-  readAiFiles(paths: string[]): Promise<AIAttachment[]>
-  listAiModels(
-    draft: Pick<AIConfig, 'kind' | 'baseUrl' | 'cliCommand'>,
-    apiKey?: string
-  ): Promise<string[]>
-  getAiConfig(): Promise<AIConfig>
-  setAiConfig(cfg: AIConfig, apiKey?: string): Promise<AIConfig>
-  checkAi(): Promise<AIConnStatus>
-  aiGenerate(requestId: string, messages: ChatMessage[]): Promise<void>
-  aiCancel(requestId: string): void
-  onAiDelta(cb: (d: AIDelta) => void): () => void
-  onAiDone(cb: (d: AIDone) => void): () => void
-  onAiError(cb: (d: AIErrorEvent) => void): () => void
-  // ── 이미지 생성(§7.6) ──
-  /** 설치된 이미지 CLI 엔진 감지. */
-  imageEngines(): Promise<ImageEngineInfo[]>
-  /** 그림 생성 시작(스트리밍 진행 이벤트). 결과는 onImageDone. */
-  generateImage(req: ImageGenRequest): Promise<void>
-  cancelImage(requestId: string): void
-  onImageProgress(cb: (d: ImageProgress) => void): () => void
-  onImageDone(cb: (d: ImageGenResult) => void): () => void
-  onImageError(cb: (d: ImageErrorEvent) => void): () => void
 }

@@ -15,16 +15,15 @@ import { useStore } from '../state/store'
 import { galleryViewOf, useSettings } from '../state/settings'
 import { assetUrl } from '../lib/media'
 import { openPrompt } from '../ui/dialogs'
-import { coverImgUrl, useImageStudio } from '../ui/imageStudio'
-import { SECTION_LABEL, SECTION_TYPE, TYPE_GLYPH, type GalleryView } from '../lib/sections'
+import { planningTree, SECTION_LABEL, TYPE_GLYPH, type GalleryView } from '../lib/sections'
 
 const SECTION_HINT: Record<string, string> = {
   manuscript: '챕터를 눌러 이어 쓰세요.',
-  characters: '인물 카드를 눌러 시트를 엽니다. 인스펙터에서 이미지를 붙이면 여기 얼굴이 뜹니다.',
+  characters: '인물 카드를 눌러 시트를 엽니다.',
   world: '설정 문서를 눌러 엽니다. 폴더로 카테고리를 나눌 수 있습니다.',
-  notes: '메모를 눌러 엽니다.',
+  notes: '기획 노트와 폴더를 엽니다.',
   style:
-    '문체지침에 적은 규칙은 AI의 모든 요청에 항상 실립니다. samples 폴더에 기존 원고를 넣으면 그 문체를 따라 씁니다.'
+    '문체지침과 참고 원고를 모아 두세요.'
 }
 
 const STATUS_LABEL: Record<string, string> = { draft: '초고', revising: '퇴고 중', done: '완료' }
@@ -61,10 +60,9 @@ function collect(node: TreeNode): { docs: TreeNode[]; folders: TreeNode[] } {
 
 function Card({ node }: { node: TreeNode }): React.ReactElement {
   const selectDoc = useStore((s) => s.selectDoc)
-  const coverVersion = useImageStudio((s) => s.coverVersion)
   const glyph = TYPE_GLYPH[node.type] ?? '✦'
   // 문서 표지(§7.6)가 있으면 그것을, 없으면 첨부 이미지 첫 장을 표지로 쓴다.
-  const cover = node.cover ? coverImgUrl(node.cover, coverVersion) : node.image ? assetUrl(node.image) : ''
+  const cover = node.cover ? assetUrl(node.cover) : node.image ? assetUrl(node.image) : ''
 
   return (
     <button className="gal-card" onClick={() => void selectDoc(node.path)} title={node.path}>
@@ -124,7 +122,7 @@ export function SectionGallery(): React.ReactElement | null {
   const [query, setQuery] = useState('')
 
   const node = useMemo(
-    () => (galleryPath ? findNode(tree, galleryPath) : null),
+    () => (galleryPath === 'notes' ? planningTree(tree) : galleryPath ? findNode(tree, galleryPath) : null),
     [tree, galleryPath]
   )
 
@@ -148,12 +146,12 @@ export function SectionGallery(): React.ReactElement | null {
 
   async function onNew(): Promise<void> {
     const title = await openPrompt({
-      title: `새 ${label}`,
+      title: section === 'manuscript' ? '새 원고' : '새 노트',
       defaultValue: '제목 없음',
       confirmLabel: '만들기'
     })
     if (title) {
-      const type = SECTION_TYPE[section] ?? 'note'
+      const type = section === 'manuscript' ? 'chapter' : 'note'
       await createDoc(galleryPath!, type, title)
     }
   }
@@ -186,7 +184,7 @@ export function SectionGallery(): React.ReactElement | null {
             placeholder="제목·줄거리 검색"
           />
           <button className="gal-new" onClick={() => void onNew()}>
-            + 새 {label}
+            + 새 {section === 'manuscript' ? '원고' : '노트'}
           </button>
           <button className="gal-close" onClick={closeGallery} title="갤러리 닫고 원고로">
             ✕

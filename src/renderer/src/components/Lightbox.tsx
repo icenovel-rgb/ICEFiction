@@ -57,7 +57,7 @@ export function Lightbox(): React.ReactElement | null {
         ) : isPdf(item.path) ? (
           <div className="lb-other">
             <p>📄 {baseName(item.path)}</p>
-            <button className="ai-save" onClick={() => void window.api.openPdf(item.path)}>
+            <button onClick={() => void window.api.openPdf(item.path)}>
               PDF 뷰어로 열기
             </button>
             <button onClick={() => void window.api.revealInOs(item.path)}>시스템에서 열기</button>

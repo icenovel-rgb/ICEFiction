@@ -45,7 +45,7 @@ export type TextAlign = 'left' | 'center' | 'right' | 'justify'
 /**
  * 문단 첫 줄 모양(§8.1).
  *  · none   그대로
- *  · indent 들여쓰기 — 첫 줄만 안으로(소설 조판의 기본)
+ *  · indent 들여쓰기 — 첫 줄만 안으로(책 조판의 기본)
  *  · hang   내어쓰기 — 첫 줄만 밖으로, 나머지 줄이 안으로(대사·목록형 원고)
  *
  * 둘은 같은 text-indent 축이라 **동시에 켤 수 없다** → 모드 하나 + 크기 하나로 묶는다.
